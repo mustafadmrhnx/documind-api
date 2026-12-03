@@ -1,8 +1,10 @@
+import io
 from collections.abc import AsyncGenerator
 from unittest.mock import AsyncMock
 
 import httpx
 import pytest
+from docx import Document as DocxDocument
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database import Base, get_db
@@ -32,6 +34,11 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[httpx.AsyncC
         "generate_response",
         AsyncMock(return_value="Mock Gemini yanıtı: Özet tamamlandı."),
     )
+    monkeypatch.setattr(
+        gemini_service,
+        "extract_from_binary",
+        AsyncMock(return_value="Multimodal çıkarılan metin: Fatura No 2026-01"),
+    )
 
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as ac:
@@ -55,6 +62,7 @@ async def test_frontend_served(client: httpx.AsyncClient) -> None:
     assert "themeToggleBtn" in response.text
     assert "exportChatBtn" in response.text
     assert "multiple" in response.text
+    assert ".docx" in response.text
 
 
 async def test_ask_endpoint(client: httpx.AsyncClient) -> None:
@@ -69,7 +77,6 @@ async def test_ask_endpoint(client: httpx.AsyncClient) -> None:
 
 
 async def test_document_full_lifecycle(client: httpx.AsyncClient) -> None:
-    # 1. Upload & analyze a .txt document
     files = {"file": ("notlar.txt", b"DocuMind Faz 2 test metni.", "text/plain")}
     upload_resp = await client.post(
         "/api/v1/documents/analyze",
@@ -82,14 +89,12 @@ async def test_document_full_lifecycle(client: httpx.AsyncClient) -> None:
     assert created["filename"] == "notlar.txt"
     assert created["character_count"] == len("DocuMind Faz 2 test metni.")
 
-    # 2. List documents
     list_resp = await client.get("/api/v1/documents")
     assert list_resp.status_code == 200
     docs = list_resp.json()
     assert len(docs) == 1
     assert docs[0]["id"] == doc_id
 
-    # 3. Ask a follow-up question about the stored document
     followup_resp = await client.post(
         f"/api/v1/documents/{doc_id}/ask",
         json={"prompt": "Ana başlık nedir?"},
@@ -97,23 +102,57 @@ async def test_document_full_lifecycle(client: httpx.AsyncClient) -> None:
     assert followup_resp.status_code == 201
     assert followup_resp.json()["document_id"] == doc_id
 
-    # 4. Get document detail with analysis history
     detail_resp = await client.get(f"/api/v1/documents/{doc_id}")
     assert detail_resp.status_code == 200
     detail = detail_resp.json()
     assert len(detail["analyses"]) == 2
 
-    # 5. Delete document
     delete_resp = await client.delete(f"/api/v1/documents/{doc_id}")
     assert delete_resp.status_code == 204
 
-    # 6. Verify 404 after deletion
     not_found_resp = await client.get(f"/api/v1/documents/{doc_id}")
     assert not_found_resp.status_code == 404
 
 
+async def test_docx_and_csv_and_image_upload(client: httpx.AsyncClient) -> None:
+    # 1. Word (.docx)
+    doc = DocxDocument()
+    doc.add_paragraph("DocuMind Word belgesi test içeriği.")
+    buf = io.BytesIO()
+    doc.save(buf)
+    docx_resp = await client.post(
+        "/api/v1/documents/analyze",
+        files={
+            "file": (
+                "rapor.docx",
+                buf.getvalue(),
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            )
+        },
+    )
+    assert docx_resp.status_code == 201
+    assert docx_resp.json()["filename"] == "rapor.docx"
+
+    # 2. CSV
+    csv_bytes = b"Ad,Puan\nMustafa,95\nAli,88\n"
+    csv_resp = await client.post(
+        "/api/v1/documents/analyze",
+        files={"file": ("notlar.csv", csv_bytes, "text/csv")},
+    )
+    assert csv_resp.status_code == 201
+    assert csv_resp.json()["filename"] == "notlar.csv"
+
+    # 3. Image (Multimodal Gemini)
+    img_resp = await client.post(
+        "/api/v1/documents/analyze",
+        files={"file": ("fatura.png", b"\x89PNG\r\n\x1a\nfake", "image/png")},
+    )
+    assert img_resp.status_code == 201
+    assert img_resp.json()["filename"] == "fatura.png"
+
+
 async def test_unsupported_file_type(client: httpx.AsyncClient) -> None:
-    files = {"file": ("image.png", b"fake-png-bytes", "image/png")}
+    files = {"file": ("archive.zip", b"PK\x03\x04fake", "application/zip")}
     response = await client.post("/api/v1/documents/analyze", files=files)
     assert response.status_code == 400
 
@@ -128,7 +167,7 @@ async def test_batch_document_analyze(client: httpx.AsyncClient) -> None:
     files = [
         ("files", ("doc1.txt", b"Birinci test dokumani.", "text/plain")),
         ("files", ("doc2.md", b"# Ikinci test dokumani", "text/markdown")),
-        ("files", ("bad.png", b"not-supported", "image/png")),
+        ("files", ("bad.zip", b"not-supported", "application/zip")),
     ]
     response = await client.post(
         "/api/v1/documents/analyze/batch",
@@ -139,4 +178,4 @@ async def test_batch_document_analyze(client: httpx.AsyncClient) -> None:
     data = response.json()
     assert len(data["succeeded"]) == 2
     assert len(data["failed"]) == 1
-    assert data["failed"][0]["filename"] == "bad.png"
+    assert data["failed"][0]["filename"] == "bad.zip"
