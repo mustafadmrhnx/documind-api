@@ -48,6 +48,12 @@ async def test_health_check(client: httpx.AsyncClient) -> None:
     assert data["status"] == "ok"
 
 
+async def test_frontend_served(client: httpx.AsyncClient) -> None:
+    response = await client.get("/")
+    assert response.status_code == 200
+    assert "DocuMind" in response.text
+
+
 async def test_ask_endpoint(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/api/v1/ask",

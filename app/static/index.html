@@ -1,0 +1,121 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>DocuMind AI</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Sidebar -->
+    <aside class="sidebar">
+      <div class="brand">
+        <div class="brand-logo">D</div>
+        <div>
+          <h1>DocuMind</h1>
+          <span>Gemini Doküman Asistanı</span>
+        </div>
+      </div>
+
+      <button id="generalChatBtn" class="nav-item active" type="button">
+        <span class="nav-icon">✦</span>
+        <span class="nav-label">Hızlı AI Sohbet</span>
+      </button>
+
+      <!-- Drag & Drop Zone -->
+      <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Doküman yükle">
+        <input id="fileInput" type="file" accept=".pdf,.txt,.md" hidden />
+        <div class="drop-icon">↑</div>
+        <p class="drop-title">Dosyayı sürükle bırak</p>
+        <p class="drop-sub">veya tıkla • PDF, TXT, MD (maks. 10 MB)</p>
+      </div>
+
+      <div class="sidebar-section-header">
+        <span>Dokümanlarım</span>
+        <span id="docCount" class="badge">0</span>
+      </div>
+
+      <div id="documentList" class="document-list">
+        <div class="empty-docs">Henüz yüklenmiş doküman yok.</div>
+      </div>
+
+      <div class="sidebar-footer">
+        <a href="/docs" target="_blank" rel="noopener">Swagger API ↗</a>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="main-area" id="mainDropTarget">
+      <header class="topbar">
+        <div class="topbar-info">
+          <h2 id="activeTitle">Hızlı AI Sohbet</h2>
+          <p id="activeSubtitle">Doğrudan soru sor veya bir doküman sürükleyip bırak.</p>
+        </div>
+        <div class="topbar-actions">
+          <button id="deleteActiveBtn" class="btn-danger-ghost hidden" type="button" title="Dokümanı sil">
+            Sil
+          </button>
+        </div>
+      </header>
+
+      <section id="messages" class="messages">
+        <div class="welcome-card" id="welcomeCard">
+          <div class="welcome-badge">DocuMind AI</div>
+          <h3>Dokümanlarını saniyeler içinde analiz et</h3>
+          <p>
+            Sol alana veya doğrudan bu ekrana bir <strong>PDF, TXT ya da MD</strong> dosyası
+            sürükleyip bırak; ya da aşağıdaki kutudan yapay zekâya hemen soru sor.
+          </p>
+          <div class="quick-prompts">
+            <button class="chip" type="button" data-prompt="FastAPI ile asenkron API tasarlarken dikkat edilmesi gereken 5 temel kural nedir?">
+              FastAPI asenkron ipuçları
+            </button>
+            <button class="chip" type="button" data-prompt="Bir teknik dokümanı özetlerken hangi başlıkları öne çıkarmalıyım?">
+              Doküman özetleme rehberi
+            </button>
+            <button class="chip" type="button" data-prompt="SQLAlchemy 2.0 async oturum yönetimini kısaca açıkla.">
+              SQLAlchemy Async özeti
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <!-- Document Quick Actions (visible only when a document is selected) -->
+      <div id="docQuickPrompts" class="doc-quick-prompts hidden">
+        <button class="chip" type="button" data-prompt="Bu dokümanı 5 maddede özetle.">5 maddede özetle</button>
+        <button class="chip" type="button" data-prompt="Bu dokümandaki en kritik riskleri veya önemli uyarıları listele.">Önemli noktalar</button>
+        <button class="chip" type="button" data-prompt="Bu dokümandan sınav veya mülakat için 5 soru ve kısa cevaplarını çıkar.">Soru-cevap çıkar</button>
+      </div>
+
+      <form id="chatForm" class="composer">
+        <button id="attachBtn" class="attach-btn" type="button" title="Dosya yükle (.pdf, .txt, .md)">
+          📎
+        </button>
+        <textarea
+          id="promptInput"
+          rows="1"
+          placeholder="Bir soru sor veya dosya sürükleyip bırak... (Enter: Gönder)"
+          autocomplete="off"
+        ></textarea>
+        <button id="sendBtn" class="send-btn" type="submit" aria-label="Gönder">
+          Gönder
+        </button>
+      </form>
+
+      <!-- Full-window Drag Overlay -->
+      <div id="dragOverlay" class="drag-overlay hidden">
+        <div class="drag-overlay-box">
+          <div class="drag-overlay-icon">📄</div>
+          <p>Analiz etmek için dosyayı buraya bırak</p>
+          <span>.pdf, .txt, .md desteklenir</span>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
