@@ -2,7 +2,9 @@ const API_BASE = "/api/v1";
 
 const state = {
   activeDocumentId: null,
+  activeTitle: "Hızlı AI Sohbet",
   documents: [],
+  messages: [],
   busy: false,
 };
 
@@ -18,6 +20,8 @@ const generalChatBtn = document.getElementById("generalChatBtn");
 const activeTitle = document.getElementById("activeTitle");
 const activeSubtitle = document.getElementById("activeSubtitle");
 const deleteActiveBtn = document.getElementById("deleteActiveBtn");
+const exportChatBtn = document.getElementById("exportChatBtn");
+const themeToggleBtn = document.getElementById("themeToggleBtn");
 const messagesEl = document.getElementById("messages");
 const welcomeCard = document.getElementById("welcomeCard");
 const docQuickPrompts = document.getElementById("docQuickPrompts");
@@ -28,12 +32,28 @@ const toastEl = document.getElementById("toast");
 
 let toastTimer = null;
 
+// Theme initialization
+function applyTheme(theme) {
+  document.documentElement.setAttribute("data-theme", theme);
+  themeToggleBtn.textContent = theme === "dark" ? "☀️" : "🌙";
+  localStorage.setItem("documind-theme", theme);
+}
+
+const savedTheme = localStorage.getItem("documind-theme");
+const prefersDark = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches;
+applyTheme(savedTheme || (prefersDark ? "dark" : "light"));
+
+themeToggleBtn.addEventListener("click", () => {
+  const current = document.documentElement.getAttribute("data-theme") || "light";
+  applyTheme(current === "dark" ? "light" : "dark");
+});
+
 function showToast(message, isError = false) {
   toastEl.textContent = message;
   toastEl.classList.toggle("error", isError);
   toastEl.classList.remove("hidden");
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 3800);
+  toastTimer = setTimeout(() => toastEl.classList.add("hidden"), 4000);
 }
 
 function escapeHtml(str) {
@@ -48,7 +68,6 @@ function escapeHtml(str) {
 function renderMarkdown(text) {
   const escaped = escapeHtml(text || "");
 
-  // Fenced code blocks
   const withCodeBlocks = escaped.replace(
     /```[\w-]*\n([\s\S]*?)```/g,
     (_, code) => `<pre><code>${code.trimEnd()}</code></pre>`
@@ -90,12 +109,16 @@ function formatInline(line) {
 }
 
 function clearMessages() {
+  state.messages = [];
   messagesEl.innerHTML = "";
 }
 
-function appendMessage(role, content, meta = "") {
+function appendMessage(role, content, meta = "", track = true) {
   if (welcomeCard && welcomeCard.parentElement === messagesEl) {
     welcomeCard.remove();
+  }
+  if (track) {
+    state.messages.push({ role, content, meta });
   }
   const div = document.createElement("div");
   div.className = `msg ${role}`;
@@ -131,6 +154,44 @@ function setBusy(isBusy) {
   state.busy = isBusy;
   sendBtn.disabled = isBusy;
   promptInput.disabled = isBusy;
+}
+
+// Export current conversation as Markdown (.md)
+function exportChatAsMarkdown() {
+  if (state.messages.length === 0) {
+    showToast("Dışa aktarılacak sohbet mesajı bulunamadı.", true);
+    return;
+  }
+
+  const lines = [
+    `# DocuMind AI — ${state.activeTitle}`,
+    "",
+    `_Dışa aktarma tarihi: ${new Date().toLocaleString("tr-TR")}_`,
+    "",
+    "---",
+    "",
+  ];
+
+  for (const msg of state.messages) {
+    const heading = msg.role === "user" ? "## Kullanıcı" : `## DocuMind AI${msg.meta ? ` (${msg.meta})` : ""}`;
+    lines.push(heading, "", msg.content, "", "---", "");
+  }
+
+  const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
+  const url = URL.createObjectURL(blob);
+  const safeName = state.activeTitle
+    .toLowerCase()
+    .replace(/[^a-z0-9çğıöşü._-]+/gi, "-")
+    .replace(/^-+|-+$/g, "") || "sohbet";
+
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `documind-${safeName}.md`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+  showToast("Sohbet Markdown (.md) olarak indirildi.");
 }
 
 async function fetchDocuments() {
@@ -179,6 +240,7 @@ function renderDocumentList() {
 
 function switchToGeneralChat() {
   state.activeDocumentId = null;
+  state.activeTitle = "Hızlı AI Sohbet";
   generalChatBtn.classList.add("active");
   activeTitle.textContent = "Hızlı AI Sohbet";
   activeSubtitle.textContent = "Doğrudan soru sor veya bir doküman sürükleyip bırak.";
@@ -196,6 +258,7 @@ async function selectDocument(docId) {
     const doc = await res.json();
 
     state.activeDocumentId = doc.id;
+    state.activeTitle = doc.filename;
     generalChatBtn.classList.remove("active");
     activeTitle.textContent = doc.filename;
     activeSubtitle.textContent = `${doc.character_count.toLocaleString("tr-TR")} karakter • Doküman bazlı sohbet`;
@@ -206,7 +269,7 @@ async function selectDocument(docId) {
     clearMessages();
     const analyses = [...(doc.analyses || [])].reverse();
     if (analyses.length === 0) {
-      appendMessage("ai", "Doküman hazır. Aşağıdan bu doküman hakkında soru sorabilirsin.");
+      appendMessage("ai", "Doküman hazır. Aşağıdan bu doküman hakkında soru sorabilirsin.", "", false);
     } else {
       for (const rec of analyses) {
         appendMessage("user", rec.prompt);
@@ -232,19 +295,32 @@ async function deleteDocument(docId) {
   }
 }
 
-async function uploadAndAnalyze(file) {
-  if (!file || state.busy) return;
+async function uploadFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0 || state.busy) return;
 
   const customPrompt = promptInput.value.trim();
   const prompt = customPrompt || "Bu dokümanın temel noktalarını özetle ve ana çıkarımları listele.";
 
-  const formData = new FormData();
-  formData.append("file", file);
-  formData.append("prompt", prompt);
-
   setBusy(true);
   promptInput.value = "";
   autoResizeTextarea();
+
+  if (files.length === 1) {
+    await uploadSingleFile(files[0], prompt);
+  } else {
+    await uploadBatchFiles(files, prompt);
+  }
+
+  setBusy(false);
+  fileInput.value = "";
+  promptInput.focus();
+}
+
+async function uploadSingleFile(file, prompt) {
+  const formData = new FormData();
+  formData.append("file", file);
+  formData.append("prompt", prompt);
 
   if (state.activeDocumentId !== null) {
     clearMessages();
@@ -265,6 +341,7 @@ async function uploadAndAnalyze(file) {
     }
 
     state.activeDocumentId = data.document_id;
+    state.activeTitle = data.filename;
     generalChatBtn.classList.remove("active");
     activeTitle.textContent = data.filename;
     activeSubtitle.textContent = `${data.character_count.toLocaleString("tr-TR")} karakter • Doküman bazlı sohbet`;
@@ -278,10 +355,70 @@ async function uploadAndAnalyze(file) {
     loader.remove();
     appendMessage("ai", `**Hata:** ${err.message}`);
     showToast(err.message, true);
-  } finally {
-    setBusy(false);
-    fileInput.value = "";
-    promptInput.focus();
+  }
+}
+
+async function uploadBatchFiles(files, prompt) {
+  const formData = new FormData();
+  for (const file of files) {
+    formData.append("files", file);
+  }
+  formData.append("prompt", prompt);
+
+  clearMessages();
+  const names = files.map((f) => f.name).join(", ");
+  appendMessage("user", `📎 ${files.length} dosya yüklendi: ${names}\n${prompt}`);
+  const loader = appendLoading(`${files.length} dosya toplu analiz ediliyor...`);
+
+  try {
+    const res = await fetch(`${API_BASE}/documents/analyze/batch`, {
+      method: "POST",
+      body: formData,
+    });
+    const data = await res.json();
+    loader.remove();
+
+    if (!res.ok) {
+      throw new Error(data.detail || "Toplu doküman analizi başarısız oldu.");
+    }
+
+    for (const item of data.succeeded || []) {
+      appendMessage(
+        "ai",
+        `### 📄 ${item.filename}\n\n${item.analysis}`,
+        `${item.model_name} • ${item.character_count.toLocaleString("tr-TR")} karakter`
+      );
+    }
+
+    for (const fail of data.failed || []) {
+      appendMessage("ai", `**Hata (${fail.filename}):** ${fail.error}`);
+    }
+
+    const okCount = (data.succeeded || []).length;
+    const failCount = (data.failed || []).length;
+
+    if (okCount > 0) {
+      const lastDoc = data.succeeded[data.succeeded.length - 1];
+      state.activeDocumentId = lastDoc.document_id;
+      state.activeTitle = lastDoc.filename;
+      generalChatBtn.classList.remove("active");
+      activeTitle.textContent = lastDoc.filename;
+      activeSubtitle.textContent = `${lastDoc.character_count.toLocaleString("tr-TR")} karakter • Doküman bazlı sohbet`;
+      deleteActiveBtn.classList.remove("hidden");
+      docQuickPrompts.classList.remove("hidden");
+    }
+
+    showToast(
+      failCount > 0
+        ? `${okCount} dosya analiz edildi, ${failCount} dosya başarısız.`
+        : `${okCount} dosya başarıyla analiz edildi.`,
+      failCount > 0 && okCount === 0
+    );
+    await fetchDocuments();
+  } catch (err) {
+    loader.remove();
+    appendMessage("ai", `**Hata:** ${err.message}`);
+    showToast(err.message, true);
   }
 }
 
@@ -333,6 +470,7 @@ function autoResizeTextarea() {
 
 // Event bindings
 generalChatBtn.addEventListener("click", switchToGeneralChat);
+exportChatBtn.addEventListener("click", exportChatAsMarkdown);
 deleteActiveBtn.addEventListener("click", () => {
   if (state.activeDocumentId !== null) deleteDocument(state.activeDocumentId);
 });
@@ -348,8 +486,8 @@ dropZone.addEventListener("keydown", (e) => {
 });
 
 fileInput.addEventListener("change", () => {
-  if (fileInput.files && fileInput.files[0]) {
-    uploadAndAnalyze(fileInput.files[0]);
+  if (fileInput.files && fileInput.files.length > 0) {
+    uploadFiles(fileInput.files);
   }
 });
 
@@ -369,8 +507,7 @@ fileInput.addEventListener("change", () => {
 });
 
 dropZone.addEventListener("drop", (e) => {
-  const file = e.dataTransfer?.files?.[0];
-  if (file) uploadAndAnalyze(file);
+  if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
 });
 
 // Full-main-area Drag & Drop
@@ -394,8 +531,7 @@ mainDropTarget.addEventListener("drop", (e) => {
   e.preventDefault();
   dragCounter = 0;
   dragOverlay.classList.add("hidden");
-  const file = e.dataTransfer?.files?.[0];
-  if (file) uploadAndAnalyze(file);
+  if (e.dataTransfer?.files?.length) uploadFiles(e.dataTransfer.files);
 });
 
 // Quick prompt chips

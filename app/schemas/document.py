@@ -52,3 +52,13 @@ class DocumentAnalyzeResponse(BaseModel):
     prompt: str
     analysis: str
     model_name: str
+
+
+class BatchFileError(BaseModel):
+    filename: str
+    error: str
+
+
+class BatchAnalyzeResponse(BaseModel):
+    succeeded: list[DocumentAnalyzeResponse] = []
+    failed: list[BatchFileError] = []

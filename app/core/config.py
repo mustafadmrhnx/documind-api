@@ -11,7 +11,7 @@ class Settings(BaseSettings):
     GEMINI_USE_VERTEXAI: bool = False
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./documind.db"
-    MAX_FILE_SIZE_MB: int = 10
+    MAX_FILE_SIZE_MB: int = 30
 
     model_config = SettingsConfigDict(
         env_file=".env",

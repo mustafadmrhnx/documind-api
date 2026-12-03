@@ -25,10 +25,10 @@
 
       <!-- Drag & Drop Zone -->
       <div id="dropZone" class="drop-zone" tabindex="0" role="button" aria-label="Doküman yükle">
-        <input id="fileInput" type="file" accept=".pdf,.txt,.md" hidden />
+        <input id="fileInput" type="file" accept=".pdf,.txt,.md" multiple hidden />
         <div class="drop-icon">↑</div>
-        <p class="drop-title">Dosyayı sürükle bırak</p>
-        <p class="drop-sub">veya tıkla • PDF, TXT, MD (maks. 10 MB)</p>
+        <p class="drop-title">Dosyaları sürükle bırak</p>
+        <p class="drop-sub">Tekli veya çoklu • PDF, TXT, MD (maks. 30 MB)</p>
       </div>
 
       <div class="sidebar-section-header">
@@ -53,6 +53,12 @@
           <p id="activeSubtitle">Doğrudan soru sor veya bir doküman sürükleyip bırak.</p>
         </div>
         <div class="topbar-actions">
+          <button id="exportChatBtn" class="btn-ghost" type="button" title="Sohbeti Markdown olarak dışa aktar">
+            ↓ Dışa Aktar (.md)
+          </button>
+          <button id="themeToggleBtn" class="btn-ghost" type="button" title="Koyu / Açık Tema" aria-label="Tema değiştir">
+            🌙
+          </button>
           <button id="deleteActiveBtn" class="btn-danger-ghost hidden" type="button" title="Dokümanı sil">
             Sil
           </button>

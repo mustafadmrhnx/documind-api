@@ -3,16 +3,38 @@
   --surface: #ffffff;
   --surface-muted: #f1f3f6;
   --border: #e4e7ec;
+  --drop-border: #cbd5e1;
   --text: #111827;
   --text-muted: #667085;
   --accent: #2563eb;
   --accent-hover: #1d4ed8;
   --accent-soft: #eff6ff;
+  --accent-border: #bfdbfe;
   --danger: #dc2626;
   --danger-soft: #fef2f2;
+  --danger-border: #fecaca;
   --radius: 14px;
   --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.05);
   --shadow-md: 0 8px 24px rgba(16, 24, 40, 0.08);
+}
+
+[data-theme="dark"] {
+  --bg: #0b1120;
+  --surface: #111827;
+  --surface-muted: #1e293b;
+  --border: #1f2937;
+  --drop-border: #334155;
+  --text: #f1f5f9;
+  --text-muted: #94a3b8;
+  --accent: #3b82f6;
+  --accent-hover: #2563eb;
+  --accent-soft: rgba(59, 130, 246, 0.14);
+  --accent-border: rgba(59, 130, 246, 0.38);
+  --danger: #f87171;
+  --danger-soft: rgba(239, 68, 68, 0.14);
+  --danger-border: rgba(239, 68, 68, 0.35);
+  --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.5);
 }
 
 * {
@@ -104,7 +126,7 @@ html, body {
 .nav-item.active {
   background: var(--accent-soft);
   color: var(--accent);
-  border-color: #bfdbfe;
+  border-color: var(--accent-border);
 }
 
 .nav-icon {
@@ -113,7 +135,7 @@ html, body {
 
 /* Drop Zone */
 .drop-zone {
-  border: 1.5px dashed #cbd5e1;
+  border: 1.5px dashed var(--drop-border);
   border-radius: var(--radius);
   background: var(--bg);
   padding: 18px 12px;
@@ -205,7 +227,7 @@ html, body {
 
 .doc-item.active {
   background: var(--accent-soft);
-  border-color: #bfdbfe;
+  border-color: var(--accent-border);
 }
 
 .doc-item-main {
@@ -295,8 +317,32 @@ html, body {
   margin-top: 2px;
 }
 
+.topbar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.btn-ghost {
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+  font-weight: 500;
+  padding: 6px 11px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+
+.btn-ghost:hover {
+  border-color: var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
 .btn-danger-ghost {
-  border: 1px solid #fecaca;
+  border: 1px solid var(--danger-border);
   background: var(--danger-soft);
   color: var(--danger);
   font-size: 12.5px;
@@ -307,7 +353,7 @@ html, body {
 }
 
 .btn-danger-ghost:hover {
-  background: #fee2e2;
+  opacity: 0.85;
 }
 
 /* Messages */

@@ -9,6 +9,8 @@ from app.schemas.document import (
     AnalysisOut,
     AskRequest,
     AskResponse,
+    BatchAnalyzeResponse,
+    BatchFileError,
     DocumentAnalyzeResponse,
     DocumentDetailOut,
     DocumentOut,
@@ -90,6 +92,70 @@ async def analyze_document(
         analysis=ai_response,
         model_name=record.model_name,
     )
+
+
+@router.post(
+    "/documents/analyze/batch",
+    response_model=BatchAnalyzeResponse,
+    status_code=status.HTTP_201_CREATED,
+    tags=["Documents"],
+)
+async def analyze_documents_batch(
+    files: list[UploadFile] = File(...),
+    prompt: str = Form("Bu dokümanın temel noktalarını özetle ve ana çıkarımları listele."),
+    db: AsyncSession = Depends(get_db),
+) -> BatchAnalyzeResponse:
+    succeeded: list[DocumentAnalyzeResponse] = []
+    failed: list[BatchFileError] = []
+
+    for file in files:
+        fname = file.filename or "untitled"
+        try:
+            extracted_text = await document_service.extract_text(file)
+            ai_response = await gemini_service.generate_response(
+                prompt=prompt,
+                context=extracted_text,
+            )
+
+            document = Document(
+                filename=fname,
+                content_type=file.content_type,
+                character_count=len(extracted_text),
+                extracted_text=extracted_text,
+            )
+            db.add(document)
+            await db.flush()
+
+            record = AnalysisRecord(
+                document_id=document.id,
+                prompt=prompt,
+                response=ai_response,
+                model_name=gemini_service.model_name,
+            )
+            db.add(record)
+            await db.commit()
+            await db.refresh(document)
+            await db.refresh(record)
+
+            succeeded.append(
+                DocumentAnalyzeResponse(
+                    document_id=document.id,
+                    analysis_id=record.id,
+                    filename=document.filename,
+                    character_count=document.character_count,
+                    prompt=prompt,
+                    analysis=ai_response,
+                    model_name=record.model_name,
+                )
+            )
+        except HTTPException as exc:
+            await db.rollback()
+            failed.append(BatchFileError(filename=fname, error=str(exc.detail)))
+        except Exception as exc:
+            await db.rollback()
+            failed.append(BatchFileError(filename=fname, error=str(exc)))
+
+    return BatchAnalyzeResponse(succeeded=succeeded, failed=failed)
 
 
 @router.get("/documents", response_model=list[DocumentOut], tags=["Documents"])

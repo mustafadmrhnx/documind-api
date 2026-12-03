@@ -52,6 +52,9 @@ async def test_frontend_served(client: httpx.AsyncClient) -> None:
     response = await client.get("/")
     assert response.status_code == 200
     assert "DocuMind" in response.text
+    assert "themeToggleBtn" in response.text
+    assert "exportChatBtn" in response.text
+    assert "multiple" in response.text
 
 
 async def test_ask_endpoint(client: httpx.AsyncClient) -> None:
@@ -119,3 +122,21 @@ async def test_empty_file_rejected(client: httpx.AsyncClient) -> None:
     files = {"file": ("empty.txt", b"", "text/plain")}
     response = await client.post("/api/v1/documents/analyze", files=files)
     assert response.status_code == 400
+
+
+async def test_batch_document_analyze(client: httpx.AsyncClient) -> None:
+    files = [
+        ("files", ("doc1.txt", b"Birinci test dokumani.", "text/plain")),
+        ("files", ("doc2.md", b"# Ikinci test dokumani", "text/markdown")),
+        ("files", ("bad.png", b"not-supported", "image/png")),
+    ]
+    response = await client.post(
+        "/api/v1/documents/analyze/batch",
+        files=files,
+        data={"prompt": "Özetle"},
+    )
+    assert response.status_code == 201
+    data = response.json()
+    assert len(data["succeeded"]) == 2
+    assert len(data["failed"]) == 1
+    assert data["failed"][0]["filename"] == "bad.png"
