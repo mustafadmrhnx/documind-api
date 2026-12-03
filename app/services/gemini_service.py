@@ -7,11 +7,13 @@ from app.core.config import settings
 class GeminiService:
     def __init__(self) -> None:
         self.model_name = settings.GEMINI_MODEL
-        self._client = (
-            genai.Client(api_key=settings.GEMINI_API_KEY)
-            if settings.GEMINI_API_KEY
-            else None
-        )
+        if settings.GEMINI_API_KEY:
+            self._client = genai.Client(
+                vertexai=settings.GEMINI_USE_VERTEXAI,
+                api_key=settings.GEMINI_API_KEY,
+            )
+        else:
+            self._client = None
 
     async def generate_response(self, prompt: str, context: str = "") -> str:
         if not self._client:

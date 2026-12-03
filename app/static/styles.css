@@ -599,6 +599,8 @@ html, body {
   position: fixed;
   bottom: 24px;
   right: 24px;
+  max-width: 420px;
+  word-break: break-word;
   background: #111827;
   color: #fff;
   padding: 11px 16px;

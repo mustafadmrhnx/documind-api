@@ -7,7 +7,8 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
 
     GEMINI_API_KEY: str = ""
-    GEMINI_MODEL: str = "gemini-2.5-flash"
+    GEMINI_MODEL: str = "gemini-3.5-flash-lite"
+    GEMINI_USE_VERTEXAI: bool = False
 
     DATABASE_URL: str = "sqlite+aiosqlite:///./documind.db"
     MAX_FILE_SIZE_MB: int = 10
