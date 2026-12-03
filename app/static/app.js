@@ -2,9 +2,11 @@ const API_BASE = "/api/v1";
 
 const state = {
   activeDocumentId: null,
+  activeDocumentText: "",
   activeTitle: "Hızlı AI Sohbet",
   documents: [],
   messages: [],
+  useWebSearch: false,
   busy: false,
 };
 
@@ -14,6 +16,7 @@ const mainDropTarget = document.getElementById("mainDropTarget");
 const dragOverlay = document.getElementById("dragOverlay");
 const fileInput = document.getElementById("fileInput");
 const attachBtn = document.getElementById("attachBtn");
+const webSearchToggle = document.getElementById("webSearchToggle");
 const documentList = document.getElementById("documentList");
 const docCount = document.getElementById("docCount");
 const generalChatBtn = document.getElementById("generalChatBtn");
@@ -29,6 +32,11 @@ const chatForm = document.getElementById("chatForm");
 const promptInput = document.getElementById("promptInput");
 const sendBtn = document.getElementById("sendBtn");
 const toastEl = document.getElementById("toast");
+const sourceModal = document.getElementById("sourceModal");
+const sourceModalTitle = document.getElementById("sourceModalTitle");
+const sourceModalSubtitle = document.getElementById("sourceModalSubtitle");
+const sourceModalBody = document.getElementById("sourceModalBody");
+const closeSourceModal = document.getElementById("closeSourceModal");
 
 let toastTimer = null;
 
@@ -48,6 +56,17 @@ themeToggleBtn.addEventListener("click", () => {
   applyTheme(current === "dark" ? "light" : "dark");
 });
 
+webSearchToggle.addEventListener("click", () => {
+  state.useWebSearch = !state.useWebSearch;
+  webSearchToggle.classList.toggle("active", state.useWebSearch);
+  webSearchToggle.setAttribute("aria-pressed", String(state.useWebSearch));
+  showToast(
+    state.useWebSearch
+      ? "Google Web Araması açıldı — internet kaynakları gösterilecek."
+      : "Google Web Araması kapatıldı."
+  );
+});
+
 function showToast(message, isError = false) {
   toastEl.textContent = message;
   toastEl.classList.toggle("error", isError);
@@ -57,7 +76,7 @@ function showToast(message, isError = false) {
 }
 
 function escapeHtml(str) {
-  return str
+  return String(str || "")
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -113,17 +132,122 @@ function clearMessages() {
   messagesEl.innerHTML = "";
 }
 
-function appendMessage(role, content, meta = "", track = true) {
+async function openSourcePreview(source) {
+  if (!state.activeDocumentText && state.activeDocumentId !== null) {
+    try {
+      const res = await fetch(`${API_BASE}/documents/${state.activeDocumentId}`);
+      if (res.ok) {
+        const doc = await res.json();
+        state.activeDocumentText = doc.extracted_text || "";
+      }
+    } catch (_) {
+      // Ignore fetch errors; fallback to showing snippet only
+    }
+  }
+
+  sourceModalTitle.textContent = `${state.activeTitle} — ${source.title}`;
+  sourceModalSubtitle.textContent = "Dokümandan alınan bölüm aşağıda vurgulandı";
+
+  const fullText = (state.activeDocumentText || "").normalize("NFC");
+  const quote = (source.snippet || "").normalize("NFC").trim();
+
+  if (fullText && quote) {
+    const trFull = fullText.toLocaleLowerCase("tr-TR");
+    const trQuote = quote.toLocaleLowerCase("tr-TR");
+    let idx = trFull.indexOf(trQuote);
+    if (idx === -1) {
+      idx = trFull.indexOf(trQuote.slice(0, Math.min(50, trQuote.length)));
+    }
+    if (idx !== -1) {
+      const matchLen = Math.min(quote.length, fullText.length - idx);
+      const before = escapeHtml(fullText.slice(0, idx));
+      const match = escapeHtml(fullText.slice(idx, idx + matchLen));
+      const after = escapeHtml(fullText.slice(idx + matchLen));
+      sourceModalBody.innerHTML = `${before}<mark id="highlightedQuote" class="source-highlight">${match}</mark>${after}`;
+    } else {
+      sourceModalBody.innerHTML = `<mark id="highlightedQuote" class="source-highlight">${escapeHtml(quote)}</mark>\n\n---\n\n${escapeHtml(fullText)}`;
+    }
+  } else {
+    sourceModalBody.textContent = quote || fullText || "Doküman önizlemesi bulunamadı.";
+  }
+
+  sourceModal.classList.remove("hidden");
+  const markEl = document.getElementById("highlightedQuote");
+  if (markEl) {
+    setTimeout(() => markEl.scrollIntoView({ behavior: "smooth", block: "center" }), 60);
+  }
+}
+
+closeSourceModal.addEventListener("click", () => sourceModal.classList.add("hidden"));
+sourceModal.addEventListener("click", (e) => {
+  if (e.target === sourceModal) sourceModal.classList.add("hidden");
+});
+document.addEventListener("keydown", (e) => {
+  if (e.key === "Escape") sourceModal.classList.add("hidden");
+});
+
+function buildSourcesElement(sources) {
+  if (!Array.isArray(sources) || sources.length === 0) return null;
+
+  const box = document.createElement("div");
+  box.className = "sources-box";
+
+  const label = document.createElement("div");
+  label.className = "sources-label";
+  label.textContent = `Kaynaklar (${sources.length})`;
+  box.appendChild(label);
+
+  const list = document.createElement("div");
+  list.className = "sources-list";
+
+  for (const src of sources) {
+    if (src.type === "web" && src.url) {
+      const link = document.createElement("a");
+      link.className = "source-card";
+      link.href = src.url;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.innerHTML = `
+        <div class="source-card-header">
+          <span>🌐 ${escapeHtml(src.title || src.url)}</span>
+          <span>↗</span>
+        </div>
+        <div class="source-card-snippet">${escapeHtml(src.url)}</div>
+      `;
+      list.appendChild(link);
+    } else {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "source-card";
+      btn.innerHTML = `
+        <div class="source-card-header">
+          <span>📄 ${escapeHtml(src.title || "Doküman Bölümü")}</span>
+          <span>Dokümanda gör ↗</span>
+        </div>
+        ${src.snippet ? `<div class="source-card-snippet">"${escapeHtml(src.snippet)}"</div>` : ""}
+      `;
+      btn.addEventListener("click", () => openSourcePreview(src));
+      list.appendChild(btn);
+    }
+  }
+
+  box.appendChild(list);
+  return box;
+}
+
+function appendMessage(role, content, meta = "", sources = [], track = true) {
   if (welcomeCard && welcomeCard.parentElement === messagesEl) {
     welcomeCard.remove();
   }
   if (track) {
-    state.messages.push({ role, content, meta });
+    state.messages.push({ role, content, meta, sources: sources || [] });
   }
   const div = document.createElement("div");
   div.className = `msg ${role}`;
   if (role === "ai") {
     div.innerHTML = renderMarkdown(content);
+    const sourcesEl = buildSourcesElement(sources);
+    if (sourcesEl) div.appendChild(sourcesEl);
   } else {
     div.textContent = content;
   }
@@ -174,7 +298,19 @@ function exportChatAsMarkdown() {
 
   for (const msg of state.messages) {
     const heading = msg.role === "user" ? "## Kullanıcı" : `## DocuMind AI${msg.meta ? ` (${msg.meta})` : ""}`;
-    lines.push(heading, "", msg.content, "", "---", "");
+    lines.push(heading, "", msg.content, "");
+    if (msg.sources && msg.sources.length > 0) {
+      lines.push("**Kaynaklar:**");
+      for (const s of msg.sources) {
+        if (s.type === "web" && s.url) {
+          lines.push(`- 🌐 [${s.title}](${s.url})`);
+        } else {
+          lines.push(`- 📄 **${s.title}**: "${s.snippet || ""}"`);
+        }
+      }
+      lines.push("");
+    }
+    lines.push("---", "");
   }
 
   const blob = new Blob([lines.join("\n")], { type: "text/markdown;charset=utf-8" });
@@ -191,7 +327,7 @@ function exportChatAsMarkdown() {
   a.click();
   a.remove();
   URL.revokeObjectURL(url);
-  showToast("Sohbet Markdown (.md) olarak indirildi.");
+  showToast("Sohbet kaynaklarıyla birlikte Markdown (.md) olarak indirildi.");
 }
 
 async function fetchDocuments() {
@@ -240,6 +376,7 @@ function renderDocumentList() {
 
 function switchToGeneralChat() {
   state.activeDocumentId = null;
+  state.activeDocumentText = "";
   state.activeTitle = "Hızlı AI Sohbet";
   generalChatBtn.classList.add("active");
   activeTitle.textContent = "Hızlı AI Sohbet";
@@ -258,6 +395,7 @@ async function selectDocument(docId) {
     const doc = await res.json();
 
     state.activeDocumentId = doc.id;
+    state.activeDocumentText = doc.extracted_text || "";
     state.activeTitle = doc.filename;
     generalChatBtn.classList.remove("active");
     activeTitle.textContent = doc.filename;
@@ -269,11 +407,11 @@ async function selectDocument(docId) {
     clearMessages();
     const analyses = [...(doc.analyses || [])].reverse();
     if (analyses.length === 0) {
-      appendMessage("ai", "Doküman hazır. Aşağıdan bu doküman hakkında soru sorabilirsin.", "", false);
+      appendMessage("ai", "Doküman hazır. Aşağıdan bu doküman hakkında soru sorabilirsin.", "", [], false);
     } else {
       for (const rec of analyses) {
         appendMessage("user", rec.prompt);
-        appendMessage("ai", rec.response, rec.model_name);
+        appendMessage("ai", rec.response, rec.model_name, rec.sources || []);
       }
     }
   } catch (err) {
@@ -321,6 +459,7 @@ async function uploadSingleFile(file, prompt) {
   const formData = new FormData();
   formData.append("file", file);
   formData.append("prompt", prompt);
+  formData.append("use_web_search", String(state.useWebSearch));
 
   if (state.activeDocumentId !== null) {
     clearMessages();
@@ -341,6 +480,7 @@ async function uploadSingleFile(file, prompt) {
     }
 
     state.activeDocumentId = data.document_id;
+    state.activeDocumentText = "";
     state.activeTitle = data.filename;
     generalChatBtn.classList.remove("active");
     activeTitle.textContent = data.filename;
@@ -348,7 +488,7 @@ async function uploadSingleFile(file, prompt) {
     deleteActiveBtn.classList.remove("hidden");
     docQuickPrompts.classList.remove("hidden");
 
-    appendMessage("ai", data.analysis, data.model_name);
+    appendMessage("ai", data.analysis, data.model_name, data.sources || []);
     showToast(`"${data.filename}" yüklendi ve analiz edildi.`);
     await fetchDocuments();
   } catch (err) {
@@ -364,6 +504,7 @@ async function uploadBatchFiles(files, prompt) {
     formData.append("files", file);
   }
   formData.append("prompt", prompt);
+  formData.append("use_web_search", String(state.useWebSearch));
 
   clearMessages();
   const names = files.map((f) => f.name).join(", ");
@@ -386,7 +527,8 @@ async function uploadBatchFiles(files, prompt) {
       appendMessage(
         "ai",
         `### 📄 ${item.filename}\n\n${item.analysis}`,
-        `${item.model_name} • ${item.character_count.toLocaleString("tr-TR")} karakter`
+        `${item.model_name} • ${item.character_count.toLocaleString("tr-TR")} karakter`,
+        item.sources || []
       );
     }
 
@@ -400,6 +542,7 @@ async function uploadBatchFiles(files, prompt) {
     if (okCount > 0) {
       const lastDoc = data.succeeded[data.succeeded.length - 1];
       state.activeDocumentId = lastDoc.document_id;
+      state.activeDocumentText = "";
       state.activeTitle = lastDoc.filename;
       generalChatBtn.classList.remove("active");
       activeTitle.textContent = lastDoc.filename;
@@ -431,7 +574,9 @@ async function sendPrompt(text) {
   autoResizeTextarea();
 
   appendMessage("user", prompt);
-  const loader = appendLoading();
+  const loader = appendLoading(
+    state.useWebSearch ? "Web ve doküman kaynakları taranıyor..." : "Gemini düşünüyor..."
+  );
 
   try {
     const isDocMode = state.activeDocumentId !== null;
@@ -442,7 +587,7 @@ async function sendPrompt(text) {
     const res = await fetch(url, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt }),
+      body: JSON.stringify({ prompt, use_web_search: state.useWebSearch }),
     });
     const data = await res.json();
     loader.remove();
@@ -452,7 +597,7 @@ async function sendPrompt(text) {
     }
 
     const answer = isDocMode ? data.response : data.answer;
-    appendMessage("ai", answer, data.model_name);
+    appendMessage("ai", answer, data.model_name, data.sources || []);
   } catch (err) {
     loader.remove();
     appendMessage("ai", `**Hata:** ${err.message}`);

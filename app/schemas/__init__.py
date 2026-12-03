@@ -8,6 +8,7 @@ from app.schemas.document import (
     DocumentDetailOut,
     DocumentOut,
     DocumentQuestionRequest,
+    SourceCitation,
 )
 
 __all__ = [
@@ -20,4 +21,5 @@ __all__ = [
     "DocumentDetailOut",
     "DocumentAnalyzeResponse",
     "DocumentQuestionRequest",
+    "SourceCitation",
 ]

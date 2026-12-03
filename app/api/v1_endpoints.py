@@ -1,4 +1,6 @@
-﻿from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
+﻿import json
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
@@ -27,13 +29,18 @@ async def ask_gemini(
     payload: AskRequest,
     db: AsyncSession = Depends(get_db),
 ) -> AskResponse:
-    answer = await gemini_service.generate_response(payload.prompt, payload.context)
+    answer, sources = await gemini_service.generate_with_sources(
+        prompt=payload.prompt,
+        context=payload.context,
+        use_web_search=payload.use_web_search,
+    )
 
     record = AnalysisRecord(
         document_id=None,
         prompt=payload.prompt,
         response=answer,
         model_name=gemini_service.model_name,
+        sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
     )
     db.add(record)
     await db.commit()
@@ -43,6 +50,7 @@ async def ask_gemini(
         analysis_id=record.id,
         answer=answer,
         model_name=record.model_name,
+        sources=record.sources,
     )
 
 
@@ -55,12 +63,14 @@ async def ask_gemini(
 async def analyze_document(
     file: UploadFile = File(...),
     prompt: str = Form("Bu dokümanın temel noktalarını özetle ve ana çıkarımları listele."),
+    use_web_search: bool = Form(False),
     db: AsyncSession = Depends(get_db),
 ) -> DocumentAnalyzeResponse:
     extracted_text = await document_service.extract_text(file)
-    ai_response = await gemini_service.generate_response(
+    ai_response, sources = await gemini_service.generate_with_sources(
         prompt=prompt,
         context=extracted_text,
+        use_web_search=use_web_search,
     )
 
     document = Document(
@@ -77,6 +87,7 @@ async def analyze_document(
         prompt=prompt,
         response=ai_response,
         model_name=gemini_service.model_name,
+        sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
     )
     db.add(record)
     await db.commit()
@@ -91,6 +102,7 @@ async def analyze_document(
         prompt=prompt,
         analysis=ai_response,
         model_name=record.model_name,
+        sources=record.sources,
     )
 
 
@@ -103,6 +115,7 @@ async def analyze_document(
 async def analyze_documents_batch(
     files: list[UploadFile] = File(...),
     prompt: str = Form("Bu dokümanın temel noktalarını özetle ve ana çıkarımları listele."),
+    use_web_search: bool = Form(False),
     db: AsyncSession = Depends(get_db),
 ) -> BatchAnalyzeResponse:
     succeeded: list[DocumentAnalyzeResponse] = []
@@ -112,9 +125,10 @@ async def analyze_documents_batch(
         fname = file.filename or "untitled"
         try:
             extracted_text = await document_service.extract_text(file)
-            ai_response = await gemini_service.generate_response(
+            ai_response, sources = await gemini_service.generate_with_sources(
                 prompt=prompt,
                 context=extracted_text,
+                use_web_search=use_web_search,
             )
 
             document = Document(
@@ -131,6 +145,7 @@ async def analyze_documents_batch(
                 prompt=prompt,
                 response=ai_response,
                 model_name=gemini_service.model_name,
+                sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
             )
             db.add(record)
             await db.commit()
@@ -146,6 +161,7 @@ async def analyze_documents_batch(
                     prompt=prompt,
                     analysis=ai_response,
                     model_name=record.model_name,
+                    sources=record.sources,
                 )
             )
         except HTTPException as exc:
@@ -201,9 +217,10 @@ async def ask_about_document(
     if not document:
         raise HTTPException(status_code=404, detail="Doküman bulunamadı.")
 
-    ai_response = await gemini_service.generate_response(
+    ai_response, sources = await gemini_service.generate_with_sources(
         prompt=payload.prompt,
         context=document.extracted_text,
+        use_web_search=payload.use_web_search,
     )
 
     record = AnalysisRecord(
@@ -211,6 +228,7 @@ async def ask_about_document(
         prompt=payload.prompt,
         response=ai_response,
         model_name=gemini_service.model_name,
+        sources_json=json.dumps(sources, ensure_ascii=False) if sources else None,
     )
     db.add(record)
     await db.commit()

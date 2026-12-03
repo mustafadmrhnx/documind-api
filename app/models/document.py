@@ -1,3 +1,4 @@
+import json
 from datetime import datetime, timezone
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Text
@@ -40,8 +41,19 @@ class AnalysisRecord(Base):
     prompt: Mapped[str] = mapped_column(Text, nullable=False)
     response: Mapped[str] = mapped_column(Text, nullable=False)
     model_name: Mapped[str] = mapped_column(String(100), nullable=False)
+    sources_json: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=_utc_now, nullable=False
     )
 
     document: Mapped[Document | None] = relationship("Document", back_populates="analyses")
+
+    @property
+    def sources(self) -> list[dict]:
+        if not self.sources_json:
+            return []
+        try:
+            data = json.loads(self.sources_json)
+            return data if isinstance(data, list) else []
+        except json.JSONDecodeError:
+            return []

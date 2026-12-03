@@ -95,8 +95,11 @@
       </div>
 
       <form id="chatForm" class="composer">
-        <button id="attachBtn" class="attach-btn" type="button" title="Dosya yükle (.pdf, .txt, .md)">
+        <button id="attachBtn" class="attach-btn" type="button" title="Dosya yükle (.pdf, .docx, .csv, .txt, .md, görsel)">
           📎
+        </button>
+        <button id="webSearchToggle" class="web-toggle-btn" type="button" aria-pressed="false" title="Google Web Araması ile canlı internet kaynaklarını dahil et">
+          🌐 Web
         </button>
         <textarea
           id="promptInput"
@@ -118,6 +121,20 @@
         </div>
       </div>
     </main>
+  </div>
+
+  <!-- Document Citation Preview Modal -->
+  <div id="sourceModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="sourceModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3 id="sourceModalTitle">Doküman Kaynağı</h3>
+          <p id="sourceModalSubtitle">Alıntılanan bölüm vurgulandı</p>
+        </div>
+        <button id="closeSourceModal" class="btn-ghost" type="button">Kapat ✕</button>
+      </div>
+      <div id="sourceModalBody" class="modal-body"></div>
+    </div>
   </div>
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>

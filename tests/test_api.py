@@ -31,8 +31,26 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[httpx.AsyncC
     app.dependency_overrides[get_db] = override_get_db
     monkeypatch.setattr(
         gemini_service,
-        "generate_response",
-        AsyncMock(return_value="Mock Gemini yanıtı: Özet tamamlandı."),
+        "generate_with_sources",
+        AsyncMock(
+            return_value=(
+                "Mock Gemini yanıtı: Özet tamamlandı.",
+                [
+                    {
+                        "type": "document",
+                        "title": "Sayfa 1",
+                        "snippet": "DocuMind Faz 2 test metni.",
+                        "url": None,
+                    },
+                    {
+                        "type": "web",
+                        "title": "FastAPI Docs",
+                        "snippet": None,
+                        "url": "https://fastapi.tiangolo.com",
+                    },
+                ],
+            )
+        ),
     )
     monkeypatch.setattr(
         gemini_service,
@@ -68,12 +86,16 @@ async def test_frontend_served(client: httpx.AsyncClient) -> None:
 async def test_ask_endpoint(client: httpx.AsyncClient) -> None:
     response = await client.post(
         "/api/v1/ask",
-        json={"prompt": "FastAPI nedir?", "context": "Python web framework"},
+        json={"prompt": "FastAPI nedir?", "context": "Python web framework", "use_web_search": True},
     )
     assert response.status_code == 200
     data = response.json()
     assert data["analysis_id"] >= 1
     assert "Mock Gemini" in data["answer"]
+    assert len(data["sources"]) == 2
+    assert data["sources"][0]["type"] == "document"
+    assert data["sources"][1]["type"] == "web"
+    assert data["sources"][1]["url"] == "https://fastapi.tiangolo.com"
 
 
 async def test_document_full_lifecycle(client: httpx.AsyncClient) -> None:
@@ -179,3 +201,31 @@ async def test_batch_document_analyze(client: httpx.AsyncClient) -> None:
     assert len(data["succeeded"]) == 2
     assert len(data["failed"]) == 1
     assert data["failed"][0]["filename"] == "bad.zip"
+
+
+async def test_turkish_cp1254_and_semicolon_csv(client: httpx.AsyncClient) -> None:
+    turkish_text = "Iğdır Üniversitesi Yazılım Mühendisliği: çğıİöşü ÇĞİÖŞÜ"
+    cp1254_bytes = turkish_text.encode("cp1254")
+
+    txt_resp = await client.post(
+        "/api/v1/documents/analyze",
+        files={"file": ("turkce_not.txt", cp1254_bytes, "text/plain")},
+    )
+    assert txt_resp.status_code == 201
+    doc_id = txt_resp.json()["document_id"]
+
+    detail = (await client.get(f"/api/v1/documents/{doc_id}")).json()
+    assert "Iğdır Üniversitesi Yazılım Mühendisliği" in detail["extracted_text"]
+    assert "çğıİöşü" in detail["extracted_text"]
+
+    # Turkish Excel semicolon CSV in cp1254
+    csv_bytes = "Öğrenci;Bölüm;Şehir\nMustafa;Yazılım;Iğdır\n".encode("cp1254")
+    csv_resp = await client.post(
+        "/api/v1/documents/analyze",
+        files={"file": ("ogrenciler.csv", csv_bytes, "text/csv")},
+    )
+    assert csv_resp.status_code == 201
+    csv_id = csv_resp.json()["document_id"]
+    csv_detail = (await client.get(f"/api/v1/documents/{csv_id}")).json()
+    assert "Öğrenci | Bölüm | Şehir" in csv_detail["extracted_text"]
+    assert "Mustafa | Yazılım | Iğdır" in csv_detail["extracted_text"]

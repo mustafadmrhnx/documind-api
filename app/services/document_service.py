@@ -1,5 +1,6 @@
 ﻿import csv
 import io
+import unicodedata
 
 from docx import Document as DocxDocument
 from fastapi import HTTPException, UploadFile
@@ -17,12 +18,44 @@ IMAGE_MIME_TYPES: dict[str, str] = {
 
 ALLOWED_EXTENSIONS = (".pdf", ".docx", ".csv", ".txt", ".md", *IMAGE_MIME_TYPES.keys())
 
+# Common mojibake when Windows-1254 (Turkish) bytes are misread as Latin-1 in legacy PDFs
+_TURKISH_MOJIBAKE_TABLE = str.maketrans(
+    {
+        "ð": "ğ",
+        "Ð": "Ğ",
+        "þ": "ş",
+        "Þ": "Ş",
+        "ý": "ı",
+        "Ý": "İ",
+    }
+)
+
+
+def _normalize_turkish_text(text: str) -> str:
+    """Normalize Unicode (NFC) and clean common Turkish PDF/encoding artifacts."""
+    cleaned = unicodedata.normalize("NFC", text)
+    cleaned = cleaned.replace("\u00ad", "")  # soft hyphen
+    if any(ch in cleaned for ch in ("ð", "Ð", "þ", "Þ", "ý", "Ý")):
+        cleaned = cleaned.translate(_TURKISH_MOJIBAKE_TABLE)
+    return cleaned
+
+
+def _has_corrupted_glyphs(text: str) -> bool:
+    """Detect PDFs whose font ToUnicode map produces broken/unreadable replacement chars."""
+    if not text:
+        return True
+    bad_count = text.count("\ufffd") + text.count("\x00")
+    return bad_count > 5 and (bad_count / max(len(text), 1)) > 0.01
+
 
 def _decode_bytes(content: bytes) -> str:
-    try:
-        return content.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return content.decode("latin-1")
+    """Decode text bytes prioritizing UTF-8 and Turkish encodings (cp1254 / iso-8859-9)."""
+    for encoding in ("utf-8-sig", "utf-8", "cp1254", "iso-8859-9", "latin-1"):
+        try:
+            return _normalize_turkish_text(content.decode(encoding))
+        except UnicodeDecodeError:
+            continue
+    return _normalize_turkish_text(content.decode("utf-8", errors="replace"))
 
 
 class DocumentService:
@@ -75,14 +108,17 @@ class DocumentService:
                     filename=file.filename,
                 )
 
-        # PDF (pypdf first, automatic Gemini multimodal fallback for scanned PDFs)
+        # PDF (pypdf first, automatic Gemini multimodal fallback for scanned/broken-font PDFs)
         return await DocumentService._extract_pdf(content, file.filename)
 
     @staticmethod
     def _extract_csv(content: bytes) -> str:
         try:
             decoded = _decode_bytes(content)
-            reader = csv.reader(io.StringIO(decoded))
+            # Auto-detect semicolon (common in Turkish Excel CSV) vs comma
+            sample = decoded[:2048]
+            delimiter = ";" if sample.count(";") > sample.count(",") else ","
+            reader = csv.reader(io.StringIO(decoded), delimiter=delimiter)
             rows = [row for row in reader if any(cell.strip() for cell in row)]
             if not rows:
                 raise HTTPException(status_code=400, detail="CSV dosyası boş.")
@@ -110,12 +146,15 @@ class DocumentService:
 
             for para in doc.paragraphs:
                 if para.text and para.text.strip():
-                    parts.append(para.text.strip())
+                    parts.append(_normalize_turkish_text(para.text.strip()))
 
             for t_idx, table in enumerate(doc.tables, start=1):
                 table_rows: list[str] = []
                 for row in table.rows:
-                    cells = [cell.text.strip().replace("\n", " ") for cell in row.cells]
+                    cells = [
+                        _normalize_turkish_text(cell.text.strip().replace("\n", " "))
+                        for cell in row.cells
+                    ]
                     if any(cells):
                         table_rows.append(" | ".join(cells))
                 if table_rows:
@@ -144,10 +183,11 @@ class DocumentService:
             for page_num, page in enumerate(pdf_reader.pages):
                 page_text = page.extract_text()
                 if page_text and page_text.strip():
-                    extracted_pages.append(f"--- Sayfa {page_num + 1} ---\n{page_text}")
+                    normalized = _normalize_turkish_text(page_text)
+                    extracted_pages.append(f"--- Sayfa {page_num + 1} ---\n{normalized}")
 
             full_text = "\n\n".join(extracted_pages)
-            if full_text.strip():
+            if full_text.strip() and not _has_corrupted_glyphs(full_text):
                 return full_text
         except Exception as exc:
             raise HTTPException(
@@ -155,7 +195,7 @@ class DocumentService:
                 detail=f"PDF işlenirken hata oluştu: {exc}",
             ) from exc
 
-        # Fallback: Scanned/image-only PDF -> Gemini Multimodal OCR
+        # Fallback: Scanned/image-only or broken-font Turkish PDF -> Gemini Multimodal OCR
         return await gemini_service.extract_from_binary(
             data=content,
             mime_type="application/pdf",
