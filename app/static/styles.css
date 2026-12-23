@@ -815,3 +815,12 @@ html, body {
     display: none;
   }
 }
+#accountDialog { width: min(92vw, 390px); padding: 0; margin: auto; border: 1px solid var(--border); border-radius: 20px; background: var(--surface); color: var(--text); box-shadow: 0 22px 80px #10182826; }
+#accountDialog::backdrop { background: #0b193b66; backdrop-filter: blur(8px); }
+#accountForm { padding: 32px; display: grid; gap: 12px; font-size: 14px; }
+#accountForm strong { color: var(--accent); }
+#accountForm h2 { margin: 0 0 10px; font-size: 25px; }
+#accountForm input, #accountSubmit { font: inherit; padding: 12px; border: 1px solid var(--border); border-radius: 9px; color: inherit; background: var(--surface-muted); }
+#accountSubmit { color: white; background: #245ad4; cursor: pointer; font-weight: 600; }
+#accountError { margin: 0; color: var(--danger); }
+#changeMode { justify-content: center; }

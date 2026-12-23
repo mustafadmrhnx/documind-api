@@ -7,6 +7,19 @@
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
+  <dialog id="accountDialog" aria-labelledby="accountTitle">
+    <form id="accountForm">
+      <strong>DocuMind AI</strong>
+      <h2 id="accountTitle">Giriş yap</h2>
+      <label for="loginEmail">E-posta</label>
+      <input type="email" id="loginEmail" autocomplete="username" required>
+      <label for="loginPassword">Şifre</label>
+      <input type="password" id="loginPassword" autocomplete="current-password" minlength="8" maxlength="128" required>
+      <p role="alert" id="accountError"></p>
+      <button type="submit" id="accountSubmit">Giriş yap</button>
+      <button type="button" id="changeMode" class="btn-ghost">Yeni hesap oluştur</button>
+    </form>
+  </dialog>
   <div class="app-shell">
     <!-- Sidebar -->
     <aside class="sidebar">
@@ -56,6 +69,7 @@
           <button id="exportChatBtn" class="btn-ghost" type="button" title="Sohbeti Markdown olarak dışa aktar">
             ↓ Dışa Aktar (.md)
           </button>
+          <button id="logoutBtn" class="btn-ghost" type="button">Çıkış</button>
           <button id="themeToggleBtn" class="btn-ghost" type="button" title="Koyu / Açık Tema" aria-label="Tema değiştir">
             🌙
           </button>
@@ -101,6 +115,9 @@
         <button id="webSearchToggle" class="web-toggle-btn" type="button" aria-pressed="false" title="Google Web Araması ile canlı internet kaynaklarını dahil et">
           🌐 Web
         </button>
+        <button id="streamToggle" class="web-toggle-btn active" type="button" aria-pressed="true" title="Token-by-token streaming yanıt (açık: anlık, kapalı: tamamlanınca)">
+          ⚡ Stream
+        </button>
         <textarea
           id="promptInput"
           rows="1"
@@ -139,6 +156,7 @@
 
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
+  <script src="/static/account.js"></script>
   <script src="/static/app.js"></script>
 </body>
 </html>

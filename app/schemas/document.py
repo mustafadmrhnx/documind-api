@@ -11,6 +11,14 @@ class SourceCitation(BaseModel):
     url: str | None = None
 
 
+class StreamChunk(BaseModel):
+    """SSE stream chunk formatı"""
+    type: Literal["token", "sources", "done", "error"]
+    content: str = ""
+    sources: list[SourceCitation] = []
+    error: str | None = None
+
+
 class AskRequest(BaseModel):
     prompt: str = Field(..., min_length=1, description="Kullanıcı sorusu veya yönergesi")
     context: str = Field(default="", description="Opsiyonel ek bağlam metni")
