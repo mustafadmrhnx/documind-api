@@ -8,12 +8,17 @@ from docx import Document as DocxDocument
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
 from app.core.database import Base, get_db
+from app.core.security import get_current_active_user
 from app.main import app
+from app.models.user import User, UserRole
+from app.schemas.document import SourceCitation, StreamChunk
 from app.services.gemini_service import gemini_service
 
 
 @pytest.fixture
 async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[httpx.AsyncClient, None]:
+    from app.core.config import settings
+    monkeypatch.setattr(settings, "GEMINI_API_KEY", "")
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", future=True)
     session_factory = async_sessionmaker(
         bind=engine,
@@ -29,6 +34,23 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[httpx.AsyncC
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+
+    # Create a test user and override auth dependency
+    test_user = User(
+        id=1,
+        email="test@example.com",
+        hashed_password="hashed",
+        full_name="Test User",
+        role=UserRole.USER,
+        is_active=True,
+    )
+
+    async def override_get_current_user() -> User:
+        return test_user
+
+    app.dependency_overrides[get_current_active_user] = override_get_current_user
+
+    # Mock generate_with_sources
     monkeypatch.setattr(
         gemini_service,
         "generate_with_sources",
@@ -52,6 +74,28 @@ async def client(monkeypatch: pytest.MonkeyPatch) -> AsyncGenerator[httpx.AsyncC
             )
         ),
     )
+
+    # Mock generate_stream (async generator)
+    async def mock_generate_stream(*args, **kwargs):
+        chunks = [
+            StreamChunk(type="token", content="Mock "),
+            StreamChunk(type="token", content="Gemini "),
+            StreamChunk(type="token", content="yanıtı"),
+            StreamChunk(type="sources", sources=[
+                SourceCitation(type="document", title="Sayfa 1", snippet="Test snippet"),
+                SourceCitation(type="web", title="FastAPI Docs", url="https://fastapi.tiangolo.com"),
+            ]),
+            StreamChunk(type="done", content="Mock Gemini yanıtı"),
+        ]
+        for chunk in chunks:
+            yield chunk
+
+    monkeypatch.setattr(
+        gemini_service,
+        "generate_stream",
+        mock_generate_stream,
+    )
+
     monkeypatch.setattr(
         gemini_service,
         "extract_from_binary",
@@ -229,3 +273,40 @@ async def test_turkish_cp1254_and_semicolon_csv(client: httpx.AsyncClient) -> No
     csv_detail = (await client.get(f"/api/v1/documents/{csv_id}")).json()
     assert "Öğrenci | Bölüm | Şehir" in csv_detail["extracted_text"]
     assert "Mustafa | Yazılım | Iğdır" in csv_detail["extracted_text"]
+
+
+async def test_ask_stream_endpoint(client: httpx.AsyncClient) -> None:
+    """Test streaming ask endpoint returns SSE format"""
+    response = await client.post(
+        "/api/v1/ask/stream",
+        json={"prompt": "Test prompt", "context": "Test context", "use_web_search": False},
+    )
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "text/event-stream; charset=utf-8"
+    assert response.headers["cache-control"] == "no-cache"
+
+    # Parse SSE events
+    content = response.text
+    assert "data:" in content
+    events = [line for line in content.split("\n") if line.startswith("data:")]
+    assert len(events) > 0
+
+    # Check event types
+    event_types = []
+    for event in events:
+        import json
+        data = json.loads(event[6:])  # Remove "data: " prefix
+        event_types.append(data["type"])
+
+    assert "token" in event_types
+    assert "done" in event_types
+
+
+async def test_document_stream_endpoint_not_found(client: httpx.AsyncClient) -> None:
+    """Test streaming document endpoint returns 404 for non-existent document"""
+    response = await client.post(
+        "/api/v1/documents/999/ask/stream",
+        json={"prompt": "Test prompt", "use_web_search": False},
+    )
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Doküman bulunamadı."

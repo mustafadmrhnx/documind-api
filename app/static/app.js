@@ -7,6 +7,7 @@ const state = {
   documents: [],
   messages: [],
   useWebSearch: false,
+  useStream: true,  // Streaming varsayılan açık
   busy: false,
 };
 
@@ -17,6 +18,7 @@ const dragOverlay = document.getElementById("dragOverlay");
 const fileInput = document.getElementById("fileInput");
 const attachBtn = document.getElementById("attachBtn");
 const webSearchToggle = document.getElementById("webSearchToggle");
+const streamToggle = document.getElementById("streamToggle");
 const documentList = document.getElementById("documentList");
 const docCount = document.getElementById("docCount");
 const generalChatBtn = document.getElementById("generalChatBtn");
@@ -64,6 +66,17 @@ webSearchToggle.addEventListener("click", () => {
     state.useWebSearch
       ? "Google Web Araması açıldı — internet kaynakları gösterilecek."
       : "Google Web Araması kapatıldı."
+  );
+});
+
+streamToggle.addEventListener("click", () => {
+  state.useStream = !state.useStream;
+  streamToggle.classList.toggle("active", state.useStream);
+  streamToggle.setAttribute("aria-pressed", String(state.useStream));
+  showToast(
+    state.useStream
+      ? "Streaming modu açık — yanıt token token gelecek."
+      : "Streaming modu kapalı — yanıt tamamlanınca gelecek."
   );
 });
 
@@ -135,7 +148,7 @@ function clearMessages() {
 async function openSourcePreview(source) {
   if (!state.activeDocumentText && state.activeDocumentId !== null) {
     try {
-      const res = await fetch(`${API_BASE}/documents/${state.activeDocumentId}`);
+      const res = await apiFetch(`${API_BASE}/documents/${state.activeDocumentId}`);
       if (res.ok) {
         const doc = await res.json();
         state.activeDocumentText = doc.extracted_text || "";
@@ -154,9 +167,11 @@ async function openSourcePreview(source) {
   if (fullText && quote) {
     const trFull = fullText.toLocaleLowerCase("tr-TR");
     const trQuote = quote.toLocaleLowerCase("tr-TR");
-    let idx = trFull.indexOf(trQuote);
+    const page = /^Sayfa (\d+)$/.exec(source.title);
+    const start = page ? Math.max(0, fullText.indexOf("--- Sayfa " + page[1] + " ---")) : 0;
+    let idx = trFull.indexOf(trQuote, start);
     if (idx === -1) {
-      idx = trFull.indexOf(trQuote.slice(0, Math.min(50, trQuote.length)));
+      idx = trFull.indexOf(trQuote.slice(0, Math.min(50, trQuote.length)), start);
     }
     if (idx !== -1) {
       const matchLen = Math.min(quote.length, fullText.length - idx);
@@ -332,7 +347,7 @@ function exportChatAsMarkdown() {
 
 async function fetchDocuments() {
   try {
-    const res = await fetch(`${API_BASE}/documents`);
+    const res = await apiFetch(`${API_BASE}/documents`);
     if (!res.ok) throw new Error("Doküman listesi alınamadı.");
     state.documents = await res.json();
     renderDocumentList();
@@ -390,7 +405,7 @@ function switchToGeneralChat() {
 
 async function selectDocument(docId) {
   try {
-    const res = await fetch(`${API_BASE}/documents/${docId}`);
+    const res = await apiFetch(`${API_BASE}/documents/${docId}`);
     if (!res.ok) throw new Error("Doküman yüklenemedi.");
     const doc = await res.json();
 
@@ -421,7 +436,7 @@ async function selectDocument(docId) {
 
 async function deleteDocument(docId) {
   try {
-    const res = await fetch(`${API_BASE}/documents/${docId}`, { method: "DELETE" });
+    const res = await apiFetch(`${API_BASE}/documents/${docId}`, { method: "DELETE" });
     if (!res.ok) throw new Error("Doküman silinemedi.");
     showToast("Doküman silindi.");
     if (state.activeDocumentId === docId) {
@@ -468,7 +483,7 @@ async function uploadSingleFile(file, prompt) {
   const loader = appendLoading(`"${file.name}" okunuyor ve analiz ediliyor...`);
 
   try {
-    const res = await fetch(`${API_BASE}/documents/analyze`, {
+    const res = await apiFetch(`${API_BASE}/documents/analyze`, {
       method: "POST",
       body: formData,
     });
@@ -512,7 +527,7 @@ async function uploadBatchFiles(files, prompt) {
   const loader = appendLoading(`${files.length} dosya toplu analiz ediliyor...`);
 
   try {
-    const res = await fetch(`${API_BASE}/documents/analyze/batch`, {
+    const res = await apiFetch(`${API_BASE}/documents/analyze/batch`, {
       method: "POST",
       body: formData,
     });
@@ -565,7 +580,7 @@ async function uploadBatchFiles(files, prompt) {
   }
 }
 
-async function sendPrompt(text) {
+async function sendPrompt(text, useStream = true) {
   const prompt = text.trim();
   if (!prompt || state.busy) return;
 
@@ -574,35 +589,116 @@ async function sendPrompt(text) {
   autoResizeTextarea();
 
   appendMessage("user", prompt);
-  const loader = appendLoading(
-    state.useWebSearch ? "Web ve doküman kaynakları taranıyor..." : "Gemini düşünüyor..."
-  );
+
+  // Streaming için boş AI mesajı oluştur
+  let loader = null;
+  let aiMessageDiv = null;
+  let accumulatedContent = "";
+  let sources = [];
+
+  if (useStream) {
+    aiMessageDiv = appendMessage("ai", "", "", [], false);
+    aiMessageDiv.innerHTML = '<div class="typing"><span class="dot"></span><span class="dot"></span><span class="dot"></span><span>Yanıt alınıyor...</span></div>';
+  } else {
+    loader = appendLoading(
+      state.useWebSearch ? "Web ve doküman kaynakları taranıyor..." : "Gemini düşünüyor..."
+    );
+  }
 
   try {
     const isDocMode = state.activeDocumentId !== null;
-    const url = isDocMode
+    const baseUrl = isDocMode
       ? `${API_BASE}/documents/${state.activeDocumentId}/ask`
       : `${API_BASE}/ask`;
 
-    const res = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ prompt, use_web_search: state.useWebSearch }),
-    });
-    const data = await res.json();
-    loader.remove();
+    const streamUrl = baseUrl + (useStream ? "/stream" : "");
 
-    if (!res.ok) {
-      throw new Error(data.detail || "Yanıt alınamadı.");
+    if (useStream) {
+      // SSE Connection
+      const response = await apiFetch(streamUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, use_web_search: state.useWebSearch }),
+      });
+
+      if (!response.ok) {
+        const data = await response.json();
+        throw new Error(data.detail || "Yanıt alınamadı.");
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let completed = false;
+      let buffer = "";
+
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+
+        buffer += decoder.decode(value, { stream: true });
+        const lines = buffer.split("\n\n");
+        buffer = lines.pop() || "";
+
+        for (const line of lines) {
+          if (line.startsWith("data: ")) {
+            const data = JSON.parse(line.slice(6));
+
+            switch (data.type) {
+              case "token":
+                accumulatedContent += data.content;
+                // Render markdown progressively
+                aiMessageDiv.innerHTML = renderMarkdown(accumulatedContent);
+                messagesEl.scrollTop = messagesEl.scrollHeight;
+                break;
+              case "sources":
+                sources = data.sources;
+                const sourcesEl = buildSourcesElement(sources);
+                if (sourcesEl) aiMessageDiv.appendChild(sourcesEl);
+                break;
+              case "done":
+                completed = true;
+                accumulatedContent = data.content || accumulatedContent;
+                // Final render with complete content
+                aiMessageDiv.innerHTML = renderMarkdown(data.content || accumulatedContent);
+                if (sources.length > 0) {
+                  const sourcesEl = buildSourcesElement(sources);
+                  if (sourcesEl) aiMessageDiv.appendChild(sourcesEl);
+                }
+                break;
+              case "error":
+                throw new Error(data.error);
+            }
+          }
+        }
+      }
+
+      if (!completed) throw new Error("Yanıt akışı kesildi.");
+      // Save to state.messages for export
+      state.messages.push({ role: "ai", content: accumulatedContent, meta: "", sources });
+    } else {
+      // Non-streaming (existing logic)
+      const res = await apiFetch(baseUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ prompt, use_web_search: state.useWebSearch }),
+      });
+      const data = await res.json();
+      loader.remove();
+
+      if (!res.ok) throw new Error(data.detail || "Yanıt alınamadı.");
+
+      const answer = isDocMode ? data.response : data.answer;
+      appendMessage("ai", answer, data.model_name, data.sources || []);
     }
-
-    const answer = isDocMode ? data.response : data.answer;
-    appendMessage("ai", answer, data.model_name, data.sources || []);
   } catch (err) {
-    loader.remove();
-    appendMessage("ai", `**Hata:** ${err.message}`);
+    if (aiMessageDiv) {
+      aiMessageDiv.innerHTML = renderMarkdown(`**Hata:** ${err.message}`);
+    } else {
+      appendMessage("ai", `**Hata:** ${err.message}`);
+    }
     showToast(err.message, true);
   } finally {
+    loader?.remove();
     setBusy(false);
     promptInput.focus();
   }
@@ -683,23 +779,23 @@ mainDropTarget.addEventListener("drop", (e) => {
 document.addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
   if (chip && chip.dataset.prompt) {
-    sendPrompt(chip.dataset.prompt);
+    sendPrompt(chip.dataset.prompt, state.useStream);
   }
 });
 
 // Chat form
 chatForm.addEventListener("submit", (e) => {
   e.preventDefault();
-  sendPrompt(promptInput.value);
+  sendPrompt(promptInput.value, state.useStream);
 });
 
 promptInput.addEventListener("input", autoResizeTextarea);
 promptInput.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
     e.preventDefault();
-    sendPrompt(promptInput.value);
+    sendPrompt(promptInput.value, state.useStream);
   }
 });
 
 // Initial load
-fetchDocuments();
+startSession(fetchDocuments);
